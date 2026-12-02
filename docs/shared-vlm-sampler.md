@@ -66,6 +66,16 @@ so coverage does not collapse to a single heuristic window.
 
 ---
 
+## M1 changes
+
+- **Dense sampling follows the real timeline.** Targets run from the first to the last frame timestamp. Before M1 they started at `t=0`, so streams whose PTS start later (MPEG-TS, trimmed MP4) collapsed onto frame 0 (e.g. 1 frame instead of 5).
+- **Time-range sampling.** `SamplerConfig(start_seconds=..., end_seconds=...)` (inclusive, both optional, default `None` = whole clip). Bounds use the video's own timestamps (same values as `timestamp_seconds`, not shifted to 0). All strategies run on the restricted frames; candidate events outside the range are dropped and reported in `limitations`. Requires timestamps on every frame, otherwise `ValueError`; an empty range raises `ValueError`. Not exposed through API settings yet (library-level only).
+- **Without timestamps** (quality `unavailable`, no FPS): `uniform` samples by frame position; `dense` falls back to `dense_fallback_uniform`; time ranges are refused rather than guessed.
+- `FrameIndex.by_index` now falls back to a source-index search when the frame list is a filtered view.
+- Frames can be written to disk with provenance via `export_sampled_frames` (`src/video_index/export.py`).
+
+---
+
 ## Configuration
 
 | Setting / env | Default | Meaning |
@@ -134,6 +144,7 @@ CLI still supports the legacy file+`nframes` path when materialized frames are o
 3. Event windows depend on tracking heuristics and can miss events when candidates are empty or wrong.
 4. Default `VLM_N_FRAMES=4` remains conservative for hosted token budgets; raise it for denser analysis.
 5. Contact-sheet CLI path uses uniform shared sampling only.
+6. Pre-existing (not changed in M1): in `event_biased` mode, the final `merged[:max_frames]` truncation keeps the earliest frames, so the last uniform anchor (end of clip/range) can be dropped when event and filler frames exceed `max_frames`.
 
 ---
 

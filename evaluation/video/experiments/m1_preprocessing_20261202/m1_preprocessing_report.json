@@ -1,0 +1,130 @@
+{
+  "experiment": "m1_preprocessing",
+  "generated_at_utc": "2026-12-02T18:27:17+00:00",
+  "measurement_kind": "measured (wall clock, time.perf_counter)",
+  "inference": "none \u2014 preprocessing only; no tracking/VLM/RAG/reasoning",
+  "paid_api_calls": false,
+  "model_weight_downloads": false,
+  "environment": {
+    "python": "3.13.18",
+    "platform": "Linux-6.18.44-fc-v1098-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "cpu_count": 2,
+    "opencv": "5.0.0",
+    "ffprobe": true
+  },
+  "source": {
+    "kind": "synthetic",
+    "encoder": "libx264",
+    "generator": "ffmpeg lavfi testsrc2",
+    "width": 640,
+    "height": 360,
+    "frame_rate": "30000/1001",
+    "frames": 210,
+    "pix_fmt": "yuv420p"
+  },
+  "repeats": 5,
+  "video": {
+    "width": 640,
+    "height": 360,
+    "fps": 29.97002997002997,
+    "timing_mode": "constant_fps",
+    "frames_indexed": 210,
+    "frames_decoded_opencv": 210,
+    "container_frame_count": 210,
+    "duration_seconds": 7.007,
+    "codec_name": "h264",
+    "pixel_format": "yuv420p",
+    "probe_backend": "ffprobe",
+    "timestamp_quality_summary": {
+      "exact": 210,
+      "best_effort": 0,
+      "estimated": 0,
+      "unavailable": 0
+    }
+  },
+  "validation": {
+    "is_valid": true,
+    "errors": [],
+    "warnings": []
+  },
+  "sampler": {
+    "strategy": "uniform",
+    "selected_frame_ids": [
+      "m1-bench:00000000",
+      "m1-bench:00000030",
+      "m1-bench:00000060",
+      "m1-bench:00000090",
+      "m1-bench:00000119",
+      "m1-bench:00000149",
+      "m1-bench:00000179",
+      "m1-bench:00000209"
+    ],
+    "materialized_count": 8,
+    "exported_count": 8
+  },
+  "seconds_per_run": {
+    "full_decode": [
+      0.1294,
+      0.1523,
+      0.1368,
+      0.1727,
+      0.1535
+    ],
+    "frame_index": [
+      0.2264,
+      0.2054,
+      0.2482,
+      0.2362,
+      0.2095
+    ],
+    "validation": [
+      0.0001,
+      0.0001,
+      0.0001,
+      0.0001,
+      0.0001
+    ],
+    "shared_sampler": [
+      0.1489,
+      0.1631,
+      0.1582,
+      0.1644,
+      0.1558
+    ],
+    "export": [
+      0.1989,
+      0.1983,
+      0.2043,
+      0.2192,
+      0.1946
+    ]
+  },
+  "seconds_summary": {
+    "full_decode": {
+      "median": 0.1523,
+      "min": 0.1294,
+      "max": 0.1727
+    },
+    "frame_index": {
+      "median": 0.2264,
+      "min": 0.2054,
+      "max": 0.2482
+    },
+    "validation": {
+      "median": 0.0001,
+      "min": 0.0001,
+      "max": 0.0001
+    },
+    "shared_sampler": {
+      "median": 0.1582,
+      "min": 0.1489,
+      "max": 0.1644
+    },
+    "export": {
+      "median": 0.1989,
+      "min": 0.1946,
+      "max": 0.2192
+    }
+  }
+}

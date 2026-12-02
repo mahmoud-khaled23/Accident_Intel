@@ -1,4 +1,4 @@
-"""Canonical video frame index (Phase 1A).
+"""Canonical video frame index (Phase 1A) with M1 ingestion hardening.
 
 Public entry points:
     build_frame_index
@@ -16,6 +16,7 @@ from .builder import (
     rebase_video_path,
     save_frame_index,
 )
+from .export import ExportedFrame, FrameExportManifest, export_sampled_frames
 from .models import (
     CanonicalFrame,
     FrameIndex,
@@ -38,10 +39,20 @@ from .sampler import (
     sample_frame_refs,
     sampler_config_from_settings,
 )
+from .validation import (
+    ValidationIssue,
+    VideoValidationError,
+    VideoValidationPolicy,
+    VideoValidationReport,
+    validate_frame_index,
+    validate_or_raise,
+)
 
 __all__ = [
     "CandidateEvent",
     "CanonicalFrame",
+    "ExportedFrame",
+    "FrameExportManifest",
     "FrameIndex",
     "FrameRetrievalError",
     "FrameSource",
@@ -51,7 +62,12 @@ __all__ = [
     "SamplerConfig",
     "TimingMode",
     "TimestampQuality",
+    "ValidationIssue",
+    "VideoValidationError",
+    "VideoValidationPolicy",
+    "VideoValidationReport",
     "build_frame_index",
+    "export_sampled_frames",
     "extract_candidate_events",
     "get_canonical_frame",
     "get_frame_bgr",
@@ -65,4 +81,6 @@ __all__ = [
     "sample_frame_refs",
     "sampler_config_from_settings",
     "save_frame_index",
+    "validate_frame_index",
+    "validate_or_raise",
 ]

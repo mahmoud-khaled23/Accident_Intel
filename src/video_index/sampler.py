@@ -37,6 +37,10 @@ class SamplerConfig:
     event_frames_per_window: int = 4
     min_uniform_frames: int = 2
     min_uniform_coverage: float = 0.25
+    start_seconds: float | None = None
+    """Optional inclusive lower bound on frame timestamps (M1). None = clip start."""
+    end_seconds: float | None = None
+    """Optional inclusive upper bound on frame timestamps (M1). None = clip end."""
 
     def __post_init__(self) -> None:
         if self.max_frames < 1:
@@ -51,6 +55,16 @@ class SamplerConfig:
             raise ValueError("min_uniform_frames must be >= 0")
         if not 0.0 <= self.min_uniform_coverage <= 1.0:
             raise ValueError("min_uniform_coverage must be in [0, 1]")
+        if (
+            self.start_seconds is not None
+            and self.end_seconds is not None
+            and self.end_seconds < self.start_seconds
+        ):
+            raise ValueError("end_seconds must be >= start_seconds")
+
+    @property
+    def has_time_range(self) -> bool:
+        return self.start_seconds is not None or self.end_seconds is not None
 
     def snapshot(self) -> dict[str, Any]:
         return asdict(self)
@@ -157,11 +171,27 @@ def sample_frame_refs(
     events = list(candidate_events) if candidate_events is not None else extract_candidate_events(
         index, tracking_data
     )
+    full_index = index
+    limitations: list[str] = []
+    if config.has_time_range:
+        index = _restrict_to_time_range(full_index, config)
+        lower = "start" if config.start_seconds is None else f"{config.start_seconds:.3f}s"
+        upper = "end" if config.end_seconds is None else f"{config.end_seconds:.3f}s"
+        limitations.append(
+            f"Sampling restricted to timestamps [{lower}, {upper}] "
+            f"({len(index)} of {len(full_index)} frames eligible)."
+        )
+        in_range = [event for event in events if _event_in_range(event, config)]
+        if len(in_range) != len(events):
+            limitations.append(
+                f"{len(events) - len(in_range)} candidate event(s) outside the time range were ignored."
+            )
+        events = in_range
+
     strategy = config.strategy
     if strategy == "auto":
         strategy = "event_biased" if events else "uniform"
 
-    limitations: list[str] = []
     if any(frame.timestamp_seconds is None for frame in index.frames):
         limitations.append(
             "Some frames lack timestamps; sampling falls back to frame_index ordering."
@@ -186,8 +216,8 @@ def sample_frame_refs(
         selected = selected[: config.max_frames]
 
     return SampleResult(
-        video_id=index.video_id,
-        video_path=index.video_path,
+        video_id=full_index.video_id,
+        video_path=full_index.video_path,
         strategy=strategy,
         config=config,
         frames=selected,
@@ -355,34 +385,43 @@ def _select_uniform(
         positions = [0]
     else:
         positions = [round(i * (total - 1) / (count - 1)) for i in range(count)]
-    # Deterministic unique while preserving order.
+    # Deterministic unique while preserving order. Positions address the
+    # (possibly time-range restricted) frame list; map them to source indices.
     ordered: list[int] = []
     seen: set[int] = set()
     for position in positions:
-        if position not in seen:
-            ordered.append(position)
-            seen.add(position)
-    return [_ref_from_index(index, position, reason=reason, event_label=event_label) for position in ordered]
+        frame_index = index.frames[position].frame_index
+        if frame_index not in seen:
+            ordered.append(frame_index)
+            seen.add(frame_index)
+    return [
+        _ref_from_index(index, frame_index, reason=reason, event_label=event_label)
+        for frame_index in ordered
+    ]
 
 
 def _select_dense(index: FrameIndex, config: SamplerConfig) -> list[SampledFrameRef]:
-    duration = _timeline_duration(index)
-    if duration is None or duration <= 0:
+    # M1: walk the real timestamp timeline [first frame, last frame]. Streams
+    # whose PTS starts after 0 (MPEG-TS, trimmed MP4) previously collapsed onto
+    # frame 0 because targets started at t=0.
+    bounds = _timeline_bounds(index)
+    if bounds is None or bounds[1] <= bounds[0]:
         return _select_uniform(index, config.max_frames, reason="dense_fallback_uniform")
+    start, end = bounds
 
     targets = []
-    t = 0.0
-    while t <= duration + 1e-9 and len(targets) < config.max_frames:
+    t = start
+    while t <= end + 1e-9 and len(targets) < config.max_frames:
         targets.append(t)
         t += config.dense_interval_seconds
     if not targets:
-        targets = [0.0]
+        targets = [start]
     # Always include the end of the clip for coverage.
-    if targets[-1] < duration:
+    if targets[-1] < end:
         if len(targets) < config.max_frames:
-            targets.append(duration)
+            targets.append(end)
         else:
-            targets[-1] = duration
+            targets[-1] = end
     selected = [_ref_from_index(index, _nearest_index(index, stamp), reason="dense") for stamp in targets]
     return _sorted_unique(selected)[: config.max_frames]
 
@@ -509,15 +548,77 @@ def _timestamp_for_index(index: FrameIndex, frame_index: int) -> float | None:
     return None
 
 
-def _timeline_duration(index: FrameIndex) -> float | None:
-    if index.duration_seconds is not None and index.duration_seconds > 0:
-        return float(index.duration_seconds)
-    times = [frame.timestamp_seconds for frame in index.frames if frame.timestamp_seconds is not None]
-    if times:
-        return max(times)
-    if index.fps and index.fps > 0 and len(index) > 0:
-        return (len(index) - 1) / index.fps
+def _frame_time(index: FrameIndex, frame: CanonicalFrame) -> float | None:
+    if frame.timestamp_seconds is not None:
+        return frame.timestamp_seconds
+    if index.fps and index.fps > 0:
+        return frame.frame_index / index.fps
     return None
+
+
+def _timeline_bounds(index: FrameIndex) -> tuple[float, float] | None:
+    """``(first, last)`` frame time on the video's own timeline, or None."""
+    if not index.frames:
+        return None
+    first = _frame_time(index, index.frames[0])
+    last = _frame_time(index, index.frames[-1])
+    if first is None or last is None:
+        return None
+    return first, last
+
+
+def _restrict_to_time_range(index: FrameIndex, config: SamplerConfig) -> FrameIndex:
+    """Return a view of ``index`` limited to frames inside the configured range.
+
+    Timestamps use the video's own timeline (the same values as
+    ``CanonicalFrame.timestamp_seconds``; not shifted to 0).
+
+    Raises:
+        ValueError: If any frame lacks a timestamp, or no frame is in range.
+    """
+    if any(frame.timestamp_seconds is None for frame in index.frames):
+        raise ValueError(
+            "Time-range sampling requires timestamps for every frame; "
+            "this video has frames with unavailable timestamps."
+        )
+    lower = config.start_seconds
+    upper = config.end_seconds
+    selected = [
+        frame
+        for frame in index.frames
+        if (lower is None or frame.timestamp_seconds >= lower - 1e-9)
+        and (upper is None or frame.timestamp_seconds <= upper + 1e-9)
+    ]
+    if not selected:
+        raise ValueError(
+            f"No frames fall inside the requested time range "
+            f"[{lower}, {upper}] seconds."
+        )
+    return FrameIndex(
+        video_id=index.video_id,
+        video_path=index.video_path,
+        frames=selected,
+        fps=index.fps,
+        fps_is_reliable=index.fps_is_reliable,
+        timing_mode=index.timing_mode,
+        duration_seconds=index.duration_seconds,
+        rotation_degrees=index.rotation_degrees,
+        width=index.width,
+        height=index.height,
+        display_width=index.display_width,
+        display_height=index.display_height,
+        codec_name=index.codec_name,
+        probe_backend=index.probe_backend,
+        limitations=list(index.limitations),
+    )
+
+
+def _event_in_range(event: CandidateEvent, config: SamplerConfig) -> bool:
+    if config.start_seconds is not None and event.timestamp_seconds < config.start_seconds:
+        return False
+    if config.end_seconds is not None and event.timestamp_seconds > config.end_seconds:
+        return False
+    return True
 
 
 def _ref_from_index(

@@ -27,10 +27,14 @@ evaluation/video/
 │   └── manifest.example.jsonl
 ├── baselines/
 │   └── README.md
+├── m1_preprocessing_benchmark.py      # M1: reproducible preprocessing benchmark
 ├── reports/
-│   └── m0_baseline_template.md
+│   ├── m0_baseline_template.md
+│   ├── m0_baseline_20261202.md
+│   └── m1_preprocessing_20261202.md
 └── experiments/
-    └── m0_baseline_20261202/          # isolated M0 decode/index/sample run
+    ├── m0_baseline_20261202/          # isolated M0 decode/index/sample run
+    └── m1_preprocessing_20261202/     # M1 benchmark + same-host A/B vs main
 ```
 
 `evaluation/datasets/video/video_benchmark.json` already exists for the older evaluation runner. Prefer extending or linking that dataset rather than duplicating conflicting schemas. The `manifest.example.jsonl` here is the **canonical video-benchmark schema going forward**.
@@ -82,6 +86,15 @@ PY
 ```
 
 See `experiments/m0_baseline_20261202/m0_experiment_report.json`.
+
+M1 replaces the ad-hoc script with a reproducible one (synthetic M0-shaped clip by default, or `--video` for your own file, read in place):
+
+```bash
+uv run python -m evaluation.video.m1_preprocessing_benchmark \
+    --output-dir evaluation/video/experiments/m1_preprocessing_<YYYYMMDD>
+```
+
+See `reports/m1_preprocessing_20261202.md`.
 
 ### 3) Full pipeline baseline (requires approval)
 

@@ -18,6 +18,8 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 FFPROBE_TIMEOUT_SECONDS = 120
+MAX_DECODE_WARNINGS = 20
+"""Cap on decoder/demuxer warning lines retained per probe (avoids huge logs)."""
 
 
 @dataclass
@@ -32,6 +34,10 @@ class StreamProbe:
     rotation_degrees: int = 0
     time_base: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    # M1 additive fields (all optional; None means "not reported").
+    stream_index: int | None = None
+    pix_fmt: str | None = None
+    start_time_seconds: float | None = None
 
 
 @dataclass
@@ -48,6 +54,20 @@ class ProbeResult:
     frames: list[FrameProbe]
     format_duration_seconds: float | None = None
     backend: str = "ffprobe"
+    # M1 additive fields.
+    container_format: str | None = None
+    streams: list[dict[str, Any]] = field(default_factory=list)
+    """Summary of every stream in the container: index, codec_type, codec_name."""
+    decode_warnings: list[str] = field(default_factory=list)
+    """Decoder/demuxer messages emitted while reading frames (e.g. partial file)."""
+
+
+class NoVideoStreamError(RuntimeError):
+    """Raised when the container has no decodable (non cover-art) video stream."""
+
+    def __init__(self, message: str, *, streams: list[dict[str, Any]] | None = None):
+        super().__init__(message)
+        self.streams = list(streams or [])
 
 
 def ffprobe_available(ffprobe_bin: str | None = None) -> bool:
@@ -55,6 +75,19 @@ def ffprobe_available(ffprobe_bin: str | None = None) -> bool:
 
 
 def _run_ffprobe(args: list[str], *, ffprobe_bin: str = "ffprobe") -> dict[str, Any]:
+    payload, _ = _run_ffprobe_with_stderr(args, ffprobe_bin=ffprobe_bin)
+    return payload
+
+
+def _run_ffprobe_with_stderr(
+    args: list[str], *, ffprobe_bin: str = "ffprobe"
+) -> tuple[dict[str, Any], str]:
+    """Run ffprobe and return ``(json_payload, stderr_text)``.
+
+    ffprobe exits 0 for many damaged files while still printing decoder
+    errors (``partial file``, ``Error at MB``). Callers that care about input
+    integrity should inspect ``stderr_text`` instead of discarding it.
+    """
     binary = shutil.which(ffprobe_bin) or ffprobe_bin
     command = [binary, "-v", "error", "-print_format", "json", *args]
     try:
@@ -73,7 +106,7 @@ def _run_ffprobe(args: list[str], *, ffprobe_bin: str = "ffprobe") -> dict[str, 
         detail = (completed.stderr or completed.stdout or "").strip()
         raise RuntimeError(f"ffprobe failed ({completed.returncode}): {detail or 'unknown error'}")
     try:
-        return json.loads(completed.stdout or "{}")
+        return json.loads(completed.stdout or "{}"), completed.stderr or ""
     except json.JSONDecodeError as exc:
         raise RuntimeError("ffprobe returned invalid JSON.") from exc
 
@@ -121,26 +154,74 @@ def _optional_float(value: Any) -> float | None:
     return number
 
 
+def _summarize_streams(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    summary = []
+    for stream in streams:
+        disposition = stream.get("disposition") or {}
+        summary.append(
+            {
+                "index": stream.get("index"),
+                "codec_type": stream.get("codec_type"),
+                "codec_name": stream.get("codec_name"),
+                "attached_pic": bool(disposition.get("attached_pic")),
+            }
+        )
+    return summary
+
+
+def _select_video_stream(streams: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Return the first real video stream, skipping embedded cover art."""
+    for stream in streams:
+        if stream.get("codec_type") != "video":
+            continue
+        if (stream.get("disposition") or {}).get("attached_pic"):
+            continue
+        return stream
+    return None
+
+
+def _decode_warning_lines(stderr: str) -> list[str]:
+    lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
+    if len(lines) > MAX_DECODE_WARNINGS:
+        omitted = len(lines) - MAX_DECODE_WARNINGS
+        lines = [*lines[:MAX_DECODE_WARNINGS], f"... {omitted} more decoder message(s) omitted"]
+    return lines
+
+
 def probe_video(path: str, *, ffprobe_bin: str = "ffprobe") -> ProbeResult:
-    """Probe stream metadata and per-frame presentation timestamps."""
+    """Probe stream metadata and per-frame presentation timestamps.
+
+    The first non-cover-art video stream is used. Frame timestamps are read
+    with ``-show_frames`` (which decodes every frame), and any decoder/demuxer
+    messages are retained in :attr:`ProbeResult.decode_warnings`.
+
+    Raises:
+        NoVideoStreamError: The container has no usable video stream.
+        RuntimeError: ffprobe is missing, timed out, or failed.
+    """
     stream_payload = _run_ffprobe(
         [
-            "-select_streams",
-            "v:0",
             "-show_entries",
-            "stream=index,codec_name,width,height,avg_frame_rate,r_frame_rate,"
-            "nb_frames,duration,time_base:stream_tags=rotate:stream_side_data",
+            "stream=index,codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,"
+            "r_frame_rate,nb_frames,duration,start_time,time_base"
+            ":stream_tags=rotate:stream_side_data:stream_disposition=attached_pic",
             "-show_entries",
-            "format=duration",
+            "format=duration,format_name",
             "-i",
             path,
         ],
         ffprobe_bin=ffprobe_bin,
     )
-    streams = stream_payload.get("streams") or []
-    if not streams:
-        raise RuntimeError("ffprobe found no video stream.")
-    stream = streams[0]
+    all_streams = stream_payload.get("streams") or []
+    summary = _summarize_streams(all_streams)
+    stream = _select_video_stream(all_streams)
+    if stream is None:
+        found = ", ".join(str(item.get("codec_type") or "unknown") for item in summary) or "none"
+        raise NoVideoStreamError(
+            f"The file contains no video stream (streams found: {found}).",
+            streams=summary,
+        )
+    stream_index = stream.get("index")
     stream_info = StreamProbe(
         width=int(stream.get("width") or 0),
         height=int(stream.get("height") or 0),
@@ -152,13 +233,18 @@ def probe_video(path: str, *, ffprobe_bin: str = "ffprobe") -> ProbeResult:
         rotation_degrees=_parse_rotation(stream),
         time_base=stream.get("time_base"),
         raw=stream,
+        stream_index=int(stream_index) if stream_index is not None else None,
+        pix_fmt=stream.get("pix_fmt") or None,
+        start_time_seconds=_optional_float(stream.get("start_time")),
     )
-    format_duration = _optional_float((stream_payload.get("format") or {}).get("duration"))
+    format_info = stream_payload.get("format") or {}
+    format_duration = _optional_float(format_info.get("duration"))
 
-    frames_payload = _run_ffprobe(
+    selector = str(stream_index) if stream_index is not None else "v:0"
+    frames_payload, frames_stderr = _run_ffprobe_with_stderr(
         [
             "-select_streams",
-            "v:0",
+            selector,
             "-show_frames",
             "-show_entries",
             "frame=pts_time,best_effort_timestamp_time,pkt_pts_time,width,height",
@@ -185,4 +271,7 @@ def probe_video(path: str, *, ffprobe_bin: str = "ffprobe") -> ProbeResult:
         frames=frames,
         format_duration_seconds=format_duration,
         backend="ffprobe",
+        container_format=format_info.get("format_name") or None,
+        streams=summary,
+        decode_warnings=_decode_warning_lines(frames_stderr),
     )

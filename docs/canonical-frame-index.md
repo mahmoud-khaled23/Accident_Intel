@@ -79,6 +79,34 @@ Downstream stages must not treat `estimated` / `unavailable` as exact real-world
 
 ---
 
+## M1 additions (video ingestion & preprocessing)
+
+All additive and optional; pre-M1 `frame_index.json` files load with these fields as `None`/empty.
+
+| `FrameIndex` field | Source | Meaning |
+|---|---|---|
+| `pixel_format` | ffprobe `pix_fmt` | e.g. `yuv420p` |
+| `container_format` | ffprobe `format_name` | e.g. `mov,mp4,m4a,3gp,3g2,mj2`, `mpegts` |
+| `start_time_seconds` | ffprobe stream `start_time` | Timestamps are **not** shifted to 0; a non-zero start is listed under `limitations` |
+| `container_frame_count` | ffprobe `nb_frames` / OpenCV `CAP_PROP_FRAME_COUNT` | Header-declared count; compared with decoded frames by validation |
+| `stream_index`, `streams` | ffprobe | Chosen video stream + summary of all streams (`codec_type`, `codec_name`, `attached_pic`) |
+| `timestamps_monotonic` | computed | `False` when PTS repeat or decrease (decode order is kept) |
+| `decode_warnings` | ffprobe stderr | Decoder/demuxer messages (e.g. `partial file`), capped at 20 lines |
+| `source_file_size_bytes` | filesystem | Size of the indexed source file |
+
+Other M1 behaviour:
+
+- **Stream selection:** the first video stream that is *not* cover art (`disposition.attached_pic`) is indexed; `-select_streams` uses its absolute index.
+- **No video stream:** `NoVideoStreamError` from the probe; `build_frame_index` raises `ValueError("The uploaded file is not a readable video. (ffprobe: The file contains no video stream (streams found: audio).)")`.
+- **Empty file:** `build_frame_index` raises `ValueError("The video file is empty (0 bytes).")` before probing.
+- **Error messages** strip the server directory from ffprobe output so API clients never see filesystem paths.
+- **OpenCV fallback** now records the FourCC (`codec_name`, e.g. `fmp4`) and `container_frame_count`.
+- **Validation** (`src/video_index/validation.py`) and **frame export** (`src/video_index/export.py`) build on the index; see `docs/architecture/m1_video_ingestion.md`.
+
+`legacy_metadata()` (upload metadata stored in the DB) gains `codec_name`, `pixel_format`, `container_format`, `start_time_seconds`, `container_frame_count`, `timestamps_monotonic`, `decode_warning_count`, `streams`; `inspect_video` also adds `validation`.
+
+---
+
 ## Frame retrieval
 
 ```python

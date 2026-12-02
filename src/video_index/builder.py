@@ -16,7 +16,7 @@ from .models import (
     TimestampQuality,
     make_frame_id,
 )
-from .probe import ProbeResult, ffprobe_available, probe_video
+from .probe import NoVideoStreamError, ProbeResult, ffprobe_available, probe_video
 
 logger = logging.getLogger(__name__)
 
@@ -43,18 +43,38 @@ def build_frame_index(
         raise FileNotFoundError(f"Video not found: {path}")
     resolved_id = video_id or path.stem
 
+    size_bytes = path.stat().st_size
+    if size_bytes == 0:
+        raise ValueError("The video file is empty (0 bytes).")
+
     probe_error: str | None = None
     if prefer_ffprobe and ffprobe_available(ffprobe_bin):
         try:
             probe = probe_video(str(path), ffprobe_bin=ffprobe_bin)
             if probe.frames:
-                return _index_from_ffprobe(path, resolved_id, probe)
+                index = _index_from_ffprobe(path, resolved_id, probe)
+                index.source_file_size_bytes = size_bytes
+                return index
             probe_error = "ffprobe returned no frames"
+        except NoVideoStreamError as exc:
+            # ffprobe read the container and found no video stream: the answer
+            # is definitive, so do not retry with OpenCV (on Windows the MSMF
+            # backend can block indefinitely on audio-only files).
+            raise ValueError(f"The uploaded file is not a readable video. (ffprobe: {exc})") from exc
         except Exception as exc:  # noqa: BLE001 - intentional fallback
-            probe_error = str(exc)
+            # Messages may reach API clients: never expose server filesystem paths.
+            probe_error = " ".join(str(exc).replace(str(path), path.name).split())
             logger.info("ffprobe indexing unavailable for %s: %s", path, exc)
 
-    index = _index_from_opencv(path, resolved_id)
+    try:
+        index = _index_from_opencv(path, resolved_id)
+    except ValueError as exc:
+        # Keep the original message (existing callers/tests rely on it) but
+        # surface the more specific ffprobe reason when one exists.
+        if probe_error:
+            raise ValueError(f"{exc} (ffprobe: {probe_error})") from exc
+        raise
+    index.source_file_size_bytes = size_bytes
     if probe_error:
         index.limitations.append(f"ffprobe unavailable or failed: {probe_error}")
     return index
@@ -125,6 +145,15 @@ def rebase_video_path(index: FrameIndex, video_path: str | Path) -> FrameIndex:
         codec_name=index.codec_name,
         probe_backend=index.probe_backend,
         limitations=list(index.limitations),
+        pixel_format=index.pixel_format,
+        container_format=index.container_format,
+        start_time_seconds=index.start_time_seconds,
+        container_frame_count=index.container_frame_count,
+        stream_index=index.stream_index,
+        streams=[dict(item) for item in index.streams],
+        timestamps_monotonic=index.timestamps_monotonic,
+        decode_warnings=list(index.decode_warnings),
+        source_file_size_bytes=index.source_file_size_bytes,
     )
 
 
@@ -189,6 +218,24 @@ def _index_from_ffprobe(path: Path, video_id: str, probe: ProbeResult) -> FrameI
         limitations.append(
             f"Video reports rotation={rotation}°; pixels are not auto-rotated by the indexer."
         )
+    monotonic = _timestamps_monotonic(frames)
+    if monotonic is False:
+        limitations.append(
+            "Frame timestamps repeat or decrease; ordering follows decode order, not PTS."
+        )
+    if stream.start_time_seconds is not None and abs(stream.start_time_seconds) > 1e-3:
+        limitations.append(
+            f"Stream starts at {stream.start_time_seconds:.3f}s; timestamps are not shifted to 0."
+        )
+    if probe.decode_warnings:
+        limitations.append(
+            f"Decoder reported {len(probe.decode_warnings)} warning/error message(s) "
+            "while reading frames; the file may be damaged or incomplete."
+        )
+    if stream.nb_frames is not None and stream.nb_frames != len(frames):
+        limitations.append(
+            f"Container declares nb_frames={stream.nb_frames} but {len(frames)} frames were decoded."
+        )
 
     if width <= 0 or height <= 0:
         # Prefer first frame dimensions if stream headers omitted them.
@@ -213,6 +260,14 @@ def _index_from_ffprobe(path: Path, video_id: str, probe: ProbeResult) -> FrameI
         codec_name=stream.codec_name,
         probe_backend="ffprobe",
         limitations=limitations,
+        pixel_format=stream.pix_fmt,
+        container_format=probe.container_format,
+        start_time_seconds=stream.start_time_seconds,
+        container_frame_count=stream.nb_frames,
+        stream_index=stream.stream_index,
+        streams=list(probe.streams),
+        timestamps_monotonic=monotonic,
+        decode_warnings=list(probe.decode_warnings),
     )
 
 
@@ -227,6 +282,7 @@ def _index_from_opencv(path: Path, video_id: str) -> FrameIndex:
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
         reported_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        fourcc = int(cap.get(cv2.CAP_PROP_FOURCC) or 0)
         rotation = 0
         if hasattr(cv2, "CAP_PROP_ORIENTATION_META"):
             meta = cap.get(cv2.CAP_PROP_ORIENTATION_META)
@@ -303,9 +359,11 @@ def _index_from_opencv(path: Path, video_id: str) -> FrameIndex:
         height=height,
         display_width=display_width,
         display_height=display_height,
-        codec_name=None,
+        codec_name=_opencv_codec_name(fourcc),
         probe_backend="opencv",
         limitations=limitations,
+        container_frame_count=reported_count if reported_count > 0 else None,
+        timestamps_monotonic=_timestamps_monotonic(frames),
     )
 
 
@@ -470,6 +528,26 @@ def _duration_seconds(
     if fps and fps > 0 and frames:
         return len(frames) / fps
     return None
+
+
+def _timestamps_monotonic(frames: list[CanonicalFrame]) -> bool | None:
+    """True if known timestamps strictly increase in index order.
+
+    Returns None when fewer than two frames carry timestamps.
+    """
+    known = [frame.timestamp_seconds for frame in frames if frame.timestamp_seconds is not None]
+    if len(known) < 2:
+        return None
+    return all(later > earlier for earlier, later in zip(known, known[1:]))
+
+
+def _opencv_codec_name(fourcc: int) -> str | None:
+    if fourcc <= 0:
+        return None
+    text = "".join(chr((fourcc >> (8 * shift)) & 0xFF) for shift in range(4)).strip("\x00 ")
+    if not text or not text.isprintable():
+        return None
+    return text.lower()
 
 
 def _display_dims(width: int, height: int, rotation: int) -> tuple[int | None, int | None]:

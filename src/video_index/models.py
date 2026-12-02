@@ -128,6 +128,19 @@ class FrameIndex:
     codec_name: str | None = None
     probe_backend: str = "unknown"
     limitations: list[str] = field(default_factory=list)
+    # --- M1 additive metadata (optional; absent in pre-M1 frame_index.json) ---
+    pixel_format: str | None = None
+    container_format: str | None = None
+    start_time_seconds: float | None = None
+    """Stream start time as reported by the container (not forced to 0)."""
+    container_frame_count: int | None = None
+    """Frame count declared in container headers (``nb_frames``); may differ from decoded."""
+    stream_index: int | None = None
+    streams: list[dict[str, Any]] = field(default_factory=list)
+    timestamps_monotonic: bool | None = None
+    """False when indexed timestamps repeat or go backwards; None if not checkable."""
+    decode_warnings: list[str] = field(default_factory=list)
+    source_file_size_bytes: int | None = None
 
     def __len__(self) -> int:
         return len(self.frames)
@@ -142,16 +155,18 @@ class FrameIndex:
         raise KeyError(f"Unknown frame_id: {frame_id}")
 
     def by_index(self, frame_index: int) -> CanonicalFrame:
-        if frame_index < 0 or frame_index >= len(self.frames):
+        if frame_index < 0:
             raise IndexError(f"frame_index out of range: {frame_index}")
-        frame = self.frames[frame_index]
-        if frame.frame_index != frame_index:
-            # Prefer exact index match if the list was filtered/reordered.
-            for candidate in self.frames:
-                if candidate.frame_index == frame_index:
-                    return candidate
-            raise IndexError(f"frame_index not present: {frame_index}")
-        return frame
+        if frame_index < len(self.frames):
+            frame = self.frames[frame_index]
+            if frame.frame_index == frame_index:
+                return frame
+        # The list may be filtered (e.g. a time-range view) or reordered:
+        # fall back to an exact source-index match.
+        for candidate in self.frames:
+            if candidate.frame_index == frame_index:
+                return candidate
+        raise IndexError(f"frame_index out of range: {frame_index}")
 
     def timestamp_seconds_for_index(self, frame_index: int) -> float | None:
         return self.by_index(frame_index).timestamp_seconds
@@ -175,6 +190,15 @@ class FrameIndex:
             "codec_name": self.codec_name,
             "probe_backend": self.probe_backend,
             "limitations": list(self.limitations),
+            "pixel_format": self.pixel_format,
+            "container_format": self.container_format,
+            "start_time_seconds": self.start_time_seconds,
+            "container_frame_count": self.container_frame_count,
+            "stream_index": self.stream_index,
+            "streams": [dict(item) for item in self.streams],
+            "timestamps_monotonic": self.timestamps_monotonic,
+            "decode_warnings": list(self.decode_warnings),
+            "source_file_size_bytes": self.source_file_size_bytes,
             "frame_count": len(self.frames),
             "frames": [frame.to_dict() for frame in self.frames],
         }
@@ -200,6 +224,15 @@ class FrameIndex:
             codec_name=data.get("codec_name"),
             probe_backend=str(data.get("probe_backend") or "unknown"),
             limitations=list(data.get("limitations") or []),
+            pixel_format=data.get("pixel_format"),
+            container_format=data.get("container_format"),
+            start_time_seconds=_optional_float(data.get("start_time_seconds")),
+            container_frame_count=_optional_int(data.get("container_frame_count")),
+            stream_index=_optional_int(data.get("stream_index")),
+            streams=[dict(item) for item in data.get("streams") or []],
+            timestamps_monotonic=_optional_bool(data.get("timestamps_monotonic")),
+            decode_warnings=list(data.get("decode_warnings") or []),
+            source_file_size_bytes=_optional_int(data.get("source_file_size_bytes")),
         )
 
     def legacy_metadata(self) -> dict[str, Any]:
@@ -235,6 +268,15 @@ class FrameIndex:
             "probe_backend": self.probe_backend,
             "timestamp_quality_summary": self.timestamp_quality_summary(),
             "limitations": list(self.limitations),
+            # M1 additive fields.
+            "codec_name": self.codec_name,
+            "pixel_format": self.pixel_format,
+            "container_format": self.container_format,
+            "start_time_seconds": self.start_time_seconds,
+            "container_frame_count": self.container_frame_count,
+            "timestamps_monotonic": self.timestamps_monotonic,
+            "decode_warning_count": len(self.decode_warnings),
+            "streams": [dict(item) for item in self.streams],
             "frame_index_path": None,
         }
 
@@ -262,6 +304,12 @@ def _optional_float(value: Any) -> float | None:
     if number != number:  # NaN
         return None
     return number
+
+
+def _optional_bool(value: Any) -> bool | None:
+    if value is None or value == "":
+        return None
+    return bool(value)
 
 
 def _optional_int(value: Any) -> int | None:

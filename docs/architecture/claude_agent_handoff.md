@@ -100,6 +100,19 @@ Experiment metadata (no private video committed):
 
 ---
 
+### M1 — Video ingestion & preprocessing (branch `feature/m1-video-ingestion`)
+Report: `docs/architecture/m1_video_ingestion.md`
+Measurements: `evaluation/video/reports/m1_preprocessing_20261202.md`
+Tests: `tests/test_m1_ingestion.py` (42)
+
+- Richer probe metadata (pix_fmt, start time, container format, streams, declared frame count, decoder warnings); cover-art-safe stream selection
+- `src/video_index/validation.py`: truncated/empty/garbage/audio-only/tiny/absurd-FPS uploads rejected via `VideoValidationError(ValueError)` → existing HTTP 400 path
+- Sampler: dense timeline fix for non-zero PTS start; optional `start_seconds`/`end_seconds`
+- `src/video_index/export.py`: sampled frames + provenance manifest
+- Full pytest suite still to be confirmed on the owner's `.venv` (cloud host could not install FastAPI/torch)
+
+---
+
 ## 4. M0 measured results (actual)
 
 ### Tests

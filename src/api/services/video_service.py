@@ -28,13 +28,20 @@ def inspect_video(
 
     Raises:
         ValueError: If the file is unreadable or lacks a usable timeline for
-            legacy consumers.
+            legacy consumers. Validation failures raise
+            :class:`~src.video_index.validation.VideoValidationError`, a
+            ``ValueError`` subclass, so existing callers keep mapping them to
+            HTTP 400.
     """
     from src.video_index import build_frame_index, save_frame_index
+    from src.video_index.validation import validate_or_raise
 
     resolved = Path(path).resolve()
     index = build_frame_index(resolved, video_id=video_id or resolved.stem)
+    # M1: reject truncated/invalid inputs before any metadata is persisted.
+    report = validate_or_raise(index)
     metadata = index.legacy_metadata()
+    metadata["validation"] = report.to_dict()
     if index_path is not None:
         saved = save_frame_index(index_path, index)
         metadata["frame_index_path"] = str(saved)
