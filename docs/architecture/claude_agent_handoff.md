@@ -39,7 +39,7 @@ This is **not** legal advice. Keep visual observations separate from liability c
 | Phase 0–1B commit | `bfebc87` |
 | M0 audit/templates commit | `b0dab4c` |
 | M0 baseline metadata commit | `7cc0b69` |
-| Checkpoint HEAD | `9fd3a03` (handoff series tip on `main`) |
+| Checkpoint HEAD | use `git rev-parse HEAD` on `main` (checkpoint series starts at `bfebc87`, handoff at `7aa7fa9`) |
 | Upstream | `origin/main` |
 
 **Before any work:**
