@@ -1,0 +1,60 @@
+{
+  "experiment_id": "m0_baseline_20261202",
+  "inference_mode": "mock_and_local_decode_only",
+  "paid_api_calls": false,
+  "model_weight_downloads": false,
+  "notes": [
+    "Copied existing uploaded video from /home/ma7moud-5aled/Projects/Accident_Intel/data/accidents/191bedca-861d-444e-873f-0f92b03d329d/video-8cec61e105ef46d9b3a7fe9e3ae39608.mp4 into isolated experiment dir."
+  ],
+  "video_source": "existing_upload_copy",
+  "source_path_original": "/home/ma7moud-5aled/Projects/Accident_Intel/data/accidents/191bedca-861d-444e-873f-0f92b03d329d/video-8cec61e105ef46d9b3a7fe9e3ae39608.mp4",
+  "video_path": "evaluation/video/experiments/m0_baseline_20261202/video-8cec61e105ef46d9b3a7fe9e3ae39608.mp4",
+  "video": {
+    "duration_seconds_opencv_estimate": 7.007000000000001,
+    "resolution": "640x360",
+    "width": 640,
+    "height": 360,
+    "fps_opencv": 29.97002997002997,
+    "frame_count_opencv_property": 210,
+    "frames_decoded": 210,
+    "full_decode_seconds": 0.1985
+  },
+  "frame_index": {
+    "execution_seconds": 0.6458,
+    "probe_backend": "ffprobe",
+    "timing_mode": "constant_fps",
+    "frame_count": 210,
+    "timestamp_quality_summary": {
+      "exact": 210,
+      "best_effort": 0,
+      "estimated": 0,
+      "unavailable": 0
+    }
+  },
+  "shared_sampler": {
+    "execution_seconds": 0.1262,
+    "strategy": "uniform",
+    "selected_frame_ids": [
+      "m0-baseline:00000000",
+      "m0-baseline:00000030",
+      "m0-baseline:00000060",
+      "m0-baseline:00000090",
+      "m0-baseline:00000119",
+      "m0-baseline:00000149",
+      "m0-baseline:00000179",
+      "m0-baseline:00000209"
+    ],
+    "materialized_count": 8,
+    "inference": "none (selection + decode only)"
+  },
+  "tracking": {
+    "executed": false,
+    "reason": "Skipped real YOLO/BoT-SORT in M0 to avoid heavy inference without explicit approval; weights exist locally but M0 is audit/baseline only."
+  },
+  "vlm": {
+    "executed": false,
+    "reason": "Skipped real/hosted VLM to avoid paid APIs and GPU model load; CUDA unavailable on this host."
+  },
+  "status": "partial_success_decode_index_sample",
+  "total_measured_seconds": 0.9706
+}

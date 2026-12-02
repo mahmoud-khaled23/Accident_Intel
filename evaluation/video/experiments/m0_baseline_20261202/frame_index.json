@@ -1,0 +1,17 @@
+{
+  "video_id": "m0-baseline",
+  "probe_backend": "ffprobe",
+  "timing_mode": "constant_fps",
+  "fps": 29.97002997002997,
+  "fps_is_reliable": true,
+  "duration_seconds": 7.007,
+  "rotation_degrees": 0,
+  "frame_count": 210,
+  "timestamp_quality_summary": {
+    "exact": 210,
+    "best_effort": 0,
+    "estimated": 0,
+    "unavailable": 0
+  },
+  "limitations": []
+}

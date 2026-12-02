@@ -1,0 +1,101 @@
+{
+  "video_id": "m0-baseline",
+  "video_path": "/home/ma7moud-5aled/Projects/Accident_Intel/evaluation/video/experiments/m0_baseline_20261202/video-8cec61e105ef46d9b3a7fe9e3ae39608.mp4",
+  "strategy": "uniform",
+  "config": {
+    "max_frames": 8,
+    "strategy": "auto",
+    "dense_interval_seconds": 0.5,
+    "event_pre_seconds": 1.0,
+    "event_post_seconds": 1.5,
+    "event_frames_per_window": 4,
+    "min_uniform_frames": 2,
+    "min_uniform_coverage": 0.25
+  },
+  "frame_ids": [
+    "m0-baseline:00000000",
+    "m0-baseline:00000030",
+    "m0-baseline:00000060",
+    "m0-baseline:00000090",
+    "m0-baseline:00000119",
+    "m0-baseline:00000149",
+    "m0-baseline:00000179",
+    "m0-baseline:00000209"
+  ],
+  "frames": [
+    {
+      "frame_id": "m0-baseline:00000000",
+      "frame_index": 0,
+      "timestamp_seconds": 0.066733,
+      "timestamp_ms": 67,
+      "timestamp_quality": "exact",
+      "reason": "uniform",
+      "event_label": null
+    },
+    {
+      "frame_id": "m0-baseline:00000030",
+      "frame_index": 30,
+      "timestamp_seconds": 1.067733,
+      "timestamp_ms": 1068,
+      "timestamp_quality": "exact",
+      "reason": "uniform",
+      "event_label": null
+    },
+    {
+      "frame_id": "m0-baseline:00000060",
+      "frame_index": 60,
+      "timestamp_seconds": 2.068733,
+      "timestamp_ms": 2069,
+      "timestamp_quality": "exact",
+      "reason": "uniform",
+      "event_label": null
+    },
+    {
+      "frame_id": "m0-baseline:00000090",
+      "frame_index": 90,
+      "timestamp_seconds": 3.069733,
+      "timestamp_ms": 3070,
+      "timestamp_quality": "exact",
+      "reason": "uniform",
+      "event_label": null
+    },
+    {
+      "frame_id": "m0-baseline:00000119",
+      "frame_index": 119,
+      "timestamp_seconds": 4.037367,
+      "timestamp_ms": 4037,
+      "timestamp_quality": "exact",
+      "reason": "uniform",
+      "event_label": null
+    },
+    {
+      "frame_id": "m0-baseline:00000149",
+      "frame_index": 149,
+      "timestamp_seconds": 5.038367,
+      "timestamp_ms": 5038,
+      "timestamp_quality": "exact",
+      "reason": "uniform",
+      "event_label": null
+    },
+    {
+      "frame_id": "m0-baseline:00000179",
+      "frame_index": 179,
+      "timestamp_seconds": 6.039367,
+      "timestamp_ms": 6039,
+      "timestamp_quality": "exact",
+      "reason": "uniform",
+      "event_label": null
+    },
+    {
+      "frame_id": "m0-baseline:00000209",
+      "frame_index": 209,
+      "timestamp_seconds": 7.040367,
+      "timestamp_ms": 7040,
+      "timestamp_quality": "exact",
+      "reason": "uniform",
+      "event_label": null
+    }
+  ],
+  "candidate_events": [],
+  "limitations": []
+}
