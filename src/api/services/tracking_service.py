@@ -91,9 +91,17 @@ def run_tracking(
     output_json = str(out_dir / f"{accident_id}_trajectories.json")
 
     from src.vehicle_tracking.accident_candidates import identify_accident_candidates
+    from src.video_index import load_or_build_frame_index
+    from src.video_index.models import TimestampQuality
 
-    from .video_service import inspect_video
-    metadata = inspect_video(video_path)
+    index_path = out_dir / "frame_index.json"
+    frame_index = load_or_build_frame_index(
+        video_path,
+        index_path=index_path,
+        video_id=str(accident_id),
+    )
+    metadata = frame_index.legacy_metadata()
+    metadata["frame_index_path"] = str(index_path)
     raw = process_video(video_path, output_video, output_json, model_path=model_path)
 
     try:
@@ -125,8 +133,32 @@ def run_tracking(
         frames = []
         for frame_str, fdata in info.get("trajectory", {}).items():
             box = fdata.get("box", [])
-            frames.append({"frame": int(frame_str), "timestamp": int(frame_str) / metadata["fps"],
-                           "bbox": box, "confidence": fdata.get("confidence", 0.0)})
+            frame_number = int(frame_str)
+            try:
+                canonical = frame_index.by_index(frame_number)
+                timestamp = canonical.timestamp_seconds
+                if timestamp is None and metadata["fps"] > 0:
+                    timestamp = frame_number / metadata["fps"]
+                    quality = TimestampQuality.ESTIMATED.value
+                    timestamp_ms = int(round(timestamp * 1000))
+                else:
+                    quality = canonical.timestamp_quality.value
+                    timestamp_ms = canonical.timestamp_ms
+                frame_id = canonical.frame_id
+            except IndexError:
+                timestamp = frame_number / metadata["fps"] if metadata["fps"] > 0 else None
+                quality = TimestampQuality.ESTIMATED.value if timestamp is not None else TimestampQuality.UNAVAILABLE.value
+                timestamp_ms = None if timestamp is None else int(round(timestamp * 1000))
+                frame_id = f"{accident_id}:{frame_number:08d}"
+            frames.append({
+                "frame": frame_number,
+                "frame_id": frame_id,
+                "timestamp": timestamp,
+                "timestamp_ms": timestamp_ms,
+                "timestamp_quality": quality,
+                "bbox": box,
+                "confidence": fdata.get("confidence", 0.0),
+            })
         frames.sort(key=lambda frame: frame["frame"])
         trajectories.append(
             {"id": int(track_id), "class": info.get("class", "vehicle"), "frames": frames}

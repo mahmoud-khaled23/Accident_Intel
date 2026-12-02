@@ -45,7 +45,6 @@ from ..models import (
 from ..schemas.accident import AccidentCreate, AccidentResponse, AnalysisStatus
 from ..schemas.common import PaginatedResponse
 from ..services import accident_service
-from ..services.video_service import inspect_video
 from src.video_understanding.backend import VideoBackend
 
 router = APIRouter(prefix="/api/accidents", tags=["accidents"])
@@ -53,16 +52,25 @@ router = APIRouter(prefix="/api/accidents", tags=["accidents"])
 _IN_PROGRESS_STATUSES = ACTIVE_STATUSES
 
 
-async def _save_video(file: UploadFile, dest_dir: Path, settings) -> tuple[Path, dict]:
+async def _save_video(
+    file: UploadFile,
+    dest_dir: Path,
+    settings,
+    *,
+    video_id: str | None = None,
+) -> tuple[Path, dict]:
     """Stream an uploaded video to disk with size and format validation.
 
     Writes the file via a ``.part`` temporary file that is renamed atomically
     on completion, ensuring no partial files are left if an error occurs.
+    After the final path is known, a canonical frame index is built and saved
+    beside the video as ``frame_index.json``.
 
     Args:
         file: The uploaded video file from the FastAPI request.
         dest_dir: Directory where the video should be saved.
         settings: Application settings (used for ``max_upload_mb``).
+        video_id: Optional stable id used in canonical ``frame_id`` values.
 
     Returns:
         A tuple ``(destination_path, metadata)`` where ``destination_path``
@@ -74,6 +82,8 @@ async def _save_video(file: UploadFile, dest_dir: Path, settings) -> tuple[Path,
         :class:`~fastapi.HTTPException` 413: File exceeds the size limit.
         :class:`~fastapi.HTTPException` 400: Empty file or invalid video.
     """
+    from ..services.video_service import persist_frame_index_for_video
+
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in {".mp4", ".mov", ".webm"}:
         await file.close()
@@ -91,11 +101,24 @@ async def _save_video(file: UploadFile, dest_dir: Path, settings) -> tuple[Path,
                 await output.write(chunk)
         if size == 0:
             raise HTTPException(400, "The uploaded video is empty.")
-        try:
-            metadata = await run_in_threadpool(inspect_video, str(temporary))
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+        # Promote the completed upload, then build the canonical frame index once.
         temporary.replace(destination)
+        index_path = dest_dir / "frame_index.json"
+        try:
+            metadata = await run_in_threadpool(
+                persist_frame_index_for_video,
+                str(destination),
+                str(index_path),
+                video_id=video_id or destination.stem,
+            )
+        except ValueError as exc:
+            destination.unlink(missing_ok=True)
+            index_path.unlink(missing_ok=True)
+            raise HTTPException(400, str(exc)) from exc
+        except RuntimeError as exc:
+            destination.unlink(missing_ok=True)
+            index_path.unlink(missing_ok=True)
+            raise HTTPException(400, str(exc)) from exc
         return destination, metadata
     finally:
         temporary.unlink(missing_ok=True)
@@ -230,7 +253,9 @@ async def upload_accident(
     # Determine storage path using settings.data_dir
     dest_dir = settings.data_dir / "accidents" / accident_id
     try:
-        video_path, metadata = await _save_video(file, dest_dir, settings)
+        video_path, metadata = await _save_video(
+            file, dest_dir, settings, video_id=accident_id
+        )
     except Exception:
         shutil.rmtree(dest_dir, ignore_errors=True)
         raise
@@ -246,6 +271,7 @@ async def upload_accident(
         "video_filename": file.filename or "video.mp4",
         "video_metadata": metadata,
         "video_vlm_api": video_vlm_api or settings.video_vlm_api,
+        "frame_index_path": metadata.get("frame_index_path"),
     }
     try:
         record = create_accident(str(settings.db_path), accident_id, data)
@@ -287,13 +313,16 @@ async def upload_video(
         raise HTTPException(409, "Cannot replace video while analysis is running.")
 
     dest_dir = settings.data_dir / "accidents" / accident_id
-    video_path, metadata = await _save_video(file, dest_dir, settings)
+    video_path, metadata = await _save_video(
+        file, dest_dir, settings, video_id=accident_id
+    )
 
     updated = update_accident(
         str(settings.db_path),
         accident_id,
         {"status": "uploaded", "video_path": str(video_path),
          "video_filename": file.filename or video_path.name, "video_metadata": metadata,
+         "frame_index_path": metadata.get("frame_index_path"),
          "tracking_data": None, "vlm_description": None, "laws": None, "report": None,
          "error": None, "failed_stage": None, "video_vlm": None, "is_demo_data": False},
         only_if_idle=True,

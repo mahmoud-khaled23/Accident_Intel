@@ -133,33 +133,66 @@ def _analysis_prompt(tracking_data: dict | None, *, compact: bool = False) -> st
     return prompt
 
 
-def _analyze_via_openai_api(video_path: str, settings, tracking_data: dict | None = None) -> str:
+def _prepare_shared_sample(video_path: str, accident_id: str, settings, tracking_data: dict | None):
+    """Run the provider-independent sampler and materialize selected frames."""
+    from pathlib import Path
+
+    from src.video_index import load_or_build_frame_index, sample_and_materialize
+    from src.video_index.sampler import sampler_config_from_settings
+
+    video = Path(video_path)
+    sibling = video.parent / "frame_index.json"
+    index = load_or_build_frame_index(
+        video_path,
+        index_path=sibling if sibling.is_file() else sibling,
+        video_id=str(accident_id),
+    )
+    config = sampler_config_from_settings(settings)
+    sample, materialized = sample_and_materialize(
+        index,
+        config,
+        tracking_data=tracking_data,
+    )
+    logger.info(
+        "Analysis %s: shared sampler strategy=%s selected %s frames",
+        accident_id,
+        sample.strategy,
+        len(sample.frames),
+    )
+    return sample, materialized
+
+
+def _analyze_via_openai_api(
+    video_path: str,
+    settings,
+    tracking_data: dict | None = None,
+    *,
+    accident_id: str = "video",
+    sample=None,
+    materialized_frames=None,
+) -> str:
     """Run video analysis through an OpenAI-compatible hosted vision API.
 
-    Extracts frames from the video, selects up to ``settings.vlm_n_frames``
-    of them, and calls the hosted API via ``src/video_understanding/hosted.py``.
-
-    Args:
-        video_path: Path to the input video file.
-        settings: Application settings with hosted API credentials and limits.
-        tracking_data: Optional tracking context to append to the prompt.
-
-    Returns:
-        The VLM scene description string.
+    Uses the shared sampler for frame selection, then formats contact sheets.
     """
     from src.video_understanding.hosted import analyze_hosted
 
-    n_frames = settings.vlm_n_frames
+    if sample is None or materialized_frames is None:
+        sample, materialized_frames = _prepare_shared_sample(
+            video_path, accident_id, settings, tracking_data
+        )
     return analyze_hosted(
         video_path,
         _analysis_prompt(tracking_data, compact=True),
         model=settings.vlm_model,
         api_key=settings.vlm_api_key,
         base_url=settings.vlm_base_url or None,
-        n_frames=n_frames,
+        n_frames=settings.vlm_n_frames,
         max_images=settings.vlm_max_images,
         max_tokens=settings.vlm_max_tokens,
         extra_params=settings.vlm_extra_params or None,
+        materialized_frames=materialized_frames,
+        sample_meta=sample.to_dict(),
     )
 
 
@@ -210,8 +243,21 @@ def analyze_video(video_path: str, accident_id: str, settings, tracking_data: di
     if not info["ready"]:
         raise RuntimeError(info["error"])
     logger.info("Analysis %s: running %s with model %s", accident_id, info["module"], info["model"])
+
+    # Shared selection happens once so local and hosted paths see identical frame_ids.
+    sample, materialized = _prepare_shared_sample(
+        video_path, accident_id, settings, tracking_data
+    )
+
     if info["backend"] == "openai":
-        return _analyze_via_openai_api(video_path, settings, tracking_data)
+        return _analyze_via_openai_api(
+            video_path,
+            settings,
+            tracking_data,
+            accident_id=accident_id,
+            sample=sample,
+            materialized_frames=materialized,
+        )
 
     global _vlm_model, _vlm_processor, _vlm_model_id
     from src.video_understanding.analyze_video import analyze, load_model
@@ -227,4 +273,6 @@ def analyze_video(video_path: str, accident_id: str, settings, tracking_data: di
         _analysis_prompt(tracking_data),
         settings.vlm_n_frames,
         settings.vlm_max_tokens,
+        materialized_frames=materialized,
+        sample_meta=sample.to_dict(),
     )

@@ -21,7 +21,15 @@ def test_upload_metadata_playback_and_range(test_client, video_bytes):
     record = response.json()
     assert record['video_filename'] == 'clip.mp4'
     assert record['location'] == 'Test junction'
-    assert record['video_metadata'] == {'width': 160, 'height': 96, 'fps': 10.0, 'frame_count': 12, 'duration_seconds': 1.2}
+    metadata = record['video_metadata']
+    assert metadata['width'] == 160
+    assert metadata['height'] == 96
+    assert metadata['fps'] == 10.0
+    assert metadata['frame_count'] == 12
+    assert metadata['duration_seconds'] == 1.2
+    # Phase 1A additive timing fields
+    assert 'timing_mode' in metadata
+    assert metadata.get('frame_index_path')
     video = test_client.get(f"/api/accidents/{record['id']}/video")
     assert video.content == video_bytes
     part = test_client.get(f"/api/accidents/{record['id']}/video", headers={'Range': 'bytes=0-31'})
@@ -83,16 +91,18 @@ def test_real_adapters_pass_video_tracking_and_context_through_models(test_clien
             def apply_chat_template(self, messages, **kwargs):
                 assert messages[0]['content'] == SYSTEM_PROMPT
                 video, prompt = messages[-1]['content']
-                assert Path(video['video']).read_bytes() == video_bytes
-                assert str(settings.data_dir) in video['video']
-                assert video['nframes'] == 2  # Qwen rounds to an even count.
+                # Shared sampler supplies explicit RGB frames; Qwen must not re-sample the file.
+                assert isinstance(video['video'], list)
+                assert len(video['video']) >= 2
+                assert 'nframes' not in video
                 assert '"id":7' in prompt['text']
+                assert 'Shared sampler frame_ids' in prompt['text']
                 return 'Video prompt'
 
             def __call__(self, **kwargs):
-                # Real Qwen video preprocessing decoded the actual uploaded clip.
+                # Real Qwen preprocessing consumes the shared selected frames (may pad to even).
                 assert len(kwargs['videos']) == 1
-                assert kwargs['videos'][0].shape[0] == 2
+                assert kwargs['videos'][0].shape[0] >= 2
                 return BatchEncoding({'input_ids': torch.tensor([[1, 2]])})
 
             def batch_decode(self, tokens, **kwargs):

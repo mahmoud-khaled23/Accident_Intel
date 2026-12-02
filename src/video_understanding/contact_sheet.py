@@ -6,83 +6,67 @@ Example:
 """
 import argparse
 import math
+from pathlib import Path
 
-import cv2
 from PIL import Image, ImageDraw
 
 
-def sample_frames(video_path: str, n_frames: int):
-    """Extract evenly spaced frames from a video file.
+def sample_frames(video_path: str, n_frames: int, frame_index=None):
+    """Extract evenly spaced frames using the shared canonical sampler.
 
-    Computes ``n_frames`` evenly spaced frame indices across the full video
-    duration and reads each frame with OpenCV.  Frames that cannot be read
-    (e.g. due to a corrupted position) are silently skipped.
-
-    Args:
-        video_path: Path to the video file to sample.
-        n_frames: Number of frames to extract.  Must be at least 1.
-
-    Returns:
-        list[tuple[float, PIL.Image.Image]]: A list of ``(timestamp_seconds,
-        RGB_image)`` pairs in presentation order.  The list may be shorter
-        than ``n_frames`` if some frames cannot be decoded.
-
-    Raises:
-        ValueError: If the video cannot be opened or has invalid metadata
-            (fps ≤ 0 or frame count ≤ 0).
-
-    Example:
-        >>> frames = sample_frames("clip.mp4", 8)
-        >>> len(frames)
-        8
+    Returns the legacy ``(timestamp_seconds, PIL.Image)`` tuples expected by
+    existing callers. Retrieval failures raise instead of being skipped.
     """
     if n_frames < 1:
         raise ValueError("n_frames must be at least 1")
-    cap = cv2.VideoCapture(video_path)
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    if fps <= 0 or total <= 0:
-        cap.release()
+
+    from src.video_index import load_or_build_frame_index
+    from src.video_index.sampler import (
+        FrameRetrievalError,
+        SamplerConfig,
+        materialize_frames,
+        sample_frame_refs,
+    )
+
+    video = Path(video_path)
+    sibling_index = video.parent / "frame_index.json"
+    index = frame_index or load_or_build_frame_index(
+        video,
+        index_path=sibling_index if sibling_index.is_file() else None,
+        video_id=video.stem,
+    )
+    if len(index) <= 0:
         raise ValueError("Could not read video.")
 
-    n_frames = min(n_frames, total)
-    if n_frames == 1:
-        indices = [0]
-    else:
-        indices = [round(i * (total - 1) / (n_frames - 1)) for i in range(n_frames)]
+    config = SamplerConfig(
+        max_frames=min(n_frames, len(index)),
+        strategy="uniform",
+        min_uniform_frames=1,
+        min_uniform_coverage=1.0,
+    )
+    sample = sample_frame_refs(index, config)
+    try:
+        materialized = materialize_frames(index, sample)
+    except FrameRetrievalError as exc:
+        raise ValueError(str(exc)) from exc
 
     frames = []
-    for idx in indices:
-        cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-        ok, frame = cap.read()
-        if ok:
-            frames.append((idx / fps, Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))))
-    cap.release()
+    for item in materialized:
+        timestamp = item.ref.timestamp_seconds
+        if timestamp is None:
+            fps = index.fps or 0.0
+            if not (fps > 0):
+                raise ValueError(
+                    f"Selected frame {item.ref.frame_id} has unavailable timestamp "
+                    "and FPS metadata is missing."
+                )
+            timestamp = item.ref.frame_index / fps
+        frames.append((timestamp, item.image))
     return frames
 
 
 def make_sheet(frames, cols=4, thumb_w=320, thumb_h=190, label_h=25):
-    """Assemble a grid of thumbnail images into a single contact sheet.
-
-    Each cell contains a resized frame thumbnail followed by a text label
-    showing the 1-based frame number and timestamp in seconds.
-
-    Args:
-        frames: List of ``(timestamp_seconds, PIL.Image.Image)`` pairs as
-            returned by :func:`sample_frames`.
-        cols: Number of thumbnail columns in the grid.  Defaults to ``4``.
-        thumb_w: Maximum thumbnail width in pixels.  Defaults to ``320``.
-        thumb_h: Maximum thumbnail height in pixels.  Defaults to ``190``.
-        label_h: Height in pixels reserved below each thumbnail for the text
-            label.  Defaults to ``25``.
-
-    Returns:
-        PIL.Image.Image: A white RGB image containing the assembled grid.
-
-    Example:
-        >>> sheet = make_sheet(frames, cols=4)
-        >>> sheet.save("out.png")
-    """
+    """Assemble a grid of thumbnail images into a single contact sheet."""
     rows = math.ceil(len(frames) / cols)
     sheet = Image.new("RGB", (cols * thumb_w, rows * (thumb_h + label_h)), "white")
     draw = ImageDraw.Draw(sheet)
@@ -96,16 +80,7 @@ def make_sheet(frames, cols=4, thumb_w=320, thumb_h=190, label_h=25):
 
 
 def main():
-    """Parse CLI arguments, build the contact sheet, and save it to disk.
-
-    Accepts ``--video``, ``--n-frames``, ``--cols``, and ``-o`` / ``--output``
-    flags.  Samples frames from the video via :func:`sample_frames`, assembles
-    them with :func:`make_sheet`, and writes the resulting PNG to the output
-    path.
-
-    Returns:
-        None
-    """
+    """Parse CLI arguments, build the contact sheet, and save it to disk."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--video", required=True)
     p.add_argument("--n-frames", type=int, default=32)

@@ -99,6 +99,44 @@ class Settings(BaseSettings):
     vlm_n_frames: int = Field(default=4, ge=1, le=128)
     vlm_max_images: int = Field(default=1, ge=1, le=32)
     vlm_max_tokens: int = Field(default=700, ge=1)
+    # Shared sampler settings (provider-independent).
+    vlm_sample_strategy: Literal["auto", "uniform", "dense", "event_biased"] = Field(
+        default="auto",
+        validation_alias=AliasChoices("VIDEO_VLM_SAMPLE_STRATEGY", "VLM_SAMPLE_STRATEGY"),
+    )
+    vlm_dense_interval_seconds: float = Field(
+        default=0.5,
+        gt=0,
+        validation_alias=AliasChoices("VIDEO_VLM_DENSE_INTERVAL_SECONDS", "VLM_DENSE_INTERVAL_SECONDS"),
+    )
+    vlm_event_pre_seconds: float = Field(
+        default=1.0,
+        ge=0,
+        validation_alias=AliasChoices("VIDEO_VLM_EVENT_PRE_SECONDS", "VLM_EVENT_PRE_SECONDS"),
+    )
+    vlm_event_post_seconds: float = Field(
+        default=1.5,
+        ge=0,
+        validation_alias=AliasChoices("VIDEO_VLM_EVENT_POST_SECONDS", "VLM_EVENT_POST_SECONDS"),
+    )
+    vlm_event_frames_per_window: int = Field(
+        default=4,
+        ge=1,
+        le=64,
+        validation_alias=AliasChoices("VIDEO_VLM_EVENT_FRAMES_PER_WINDOW", "VLM_EVENT_FRAMES_PER_WINDOW"),
+    )
+    vlm_min_uniform_frames: int = Field(
+        default=2,
+        ge=0,
+        le=128,
+        validation_alias=AliasChoices("VIDEO_VLM_MIN_UNIFORM_FRAMES", "VLM_MIN_UNIFORM_FRAMES"),
+    )
+    vlm_min_uniform_coverage: float = Field(
+        default=0.25,
+        ge=0.0,
+        le=1.0,
+        validation_alias=AliasChoices("VIDEO_VLM_MIN_UNIFORM_COVERAGE", "VLM_MIN_UNIFORM_COVERAGE"),
+    )
     vlm_extra_params: dict = Field(default_factory=dict, validation_alias=AliasChoices("VIDEO_VLM_EXTRA_PARAMS", "VLM_EXTRA_PARAMS"))
     vlm_mock: bool = False
     tracking_mock: bool = False

@@ -1,24 +1,53 @@
-"""Validate stored uploads without loading any inference models."""
-import math
+"""Validate stored uploads and build canonical frame timing metadata."""
+
+from __future__ import annotations
+
+from pathlib import Path
 
 
-def inspect_video(path: str) -> dict:
-    import cv2
+def inspect_video(
+    path: str,
+    *,
+    video_id: str | None = None,
+    index_path: str | None = None,
+) -> dict:
+    """Inspect a video and return legacy metadata plus timing fields.
 
-    cap = cv2.VideoCapture(path)
-    try:
-        if not cap.isOpened():
-            raise ValueError("The uploaded file is not a readable video.")
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-        width = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
-        height = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
-        if not all(math.isfinite(v) and v > 0 for v in (fps, frame_count, width, height)):
-            raise ValueError("Video has invalid frame rate, duration, or dimensions.")
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            raise ValueError("The video contains no decodable frames.")
-        return {"fps": fps, "frame_count": int(frame_count), "width": int(width),
-                "height": int(height), "duration_seconds": frame_count / fps}
-    finally:
-        cap.release()
+    Builds a :class:`~src.video_index.models.FrameIndex` using ffprobe PTS when
+    available, otherwise OpenCV with estimated timestamps. When ``index_path``
+    is provided the index is persisted as JSON for later pipeline stages.
+
+    Args:
+        path: Filesystem path to the video.
+        video_id: Optional stable video identifier used in ``frame_id`` values.
+        index_path: Optional destination for ``frame_index.json``.
+
+    Returns:
+        Dict containing at least ``fps``, ``frame_count``, ``width``,
+        ``height``, and ``duration_seconds``, plus additive timing fields.
+
+    Raises:
+        ValueError: If the file is unreadable or lacks a usable timeline for
+            legacy consumers.
+    """
+    from src.video_index import build_frame_index, save_frame_index
+
+    resolved = Path(path).resolve()
+    index = build_frame_index(resolved, video_id=video_id or resolved.stem)
+    metadata = index.legacy_metadata()
+    if index_path is not None:
+        saved = save_frame_index(index_path, index)
+        metadata["frame_index_path"] = str(saved)
+    else:
+        metadata["frame_index_path"] = None
+    return metadata
+
+
+def persist_frame_index_for_video(
+    video_path: str,
+    index_path: str,
+    *,
+    video_id: str,
+) -> dict:
+    """Build and save a frame index for a finalized video path."""
+    return inspect_video(video_path, video_id=video_id, index_path=index_path)

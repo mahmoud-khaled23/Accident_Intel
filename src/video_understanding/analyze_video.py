@@ -94,8 +94,8 @@ def load_model(model_id: str):
 def get_video_duration(video_path: str) -> float:
     """Return the total duration of a video in seconds.
 
-    Opens the video with OpenCV, reads its FPS and total frame count, then
-    computes ``total_frames / fps``.
+    Prefers the canonical frame index duration when available, otherwise
+    falls back to OpenCV ``frame_count / fps``.
 
     Args:
         video_path: Path to the video file.
@@ -106,11 +106,15 @@ def get_video_duration(video_path: str) -> float:
     Raises:
         ValueError: If the video cannot be opened or its metadata (FPS or
             frame count) is invalid (≤ 0).
-
-    Example:
-        >>> get_video_duration("clip.mp4")
-        12.5
     """
+    try:
+        from src.video_index import build_frame_index
+
+        index = build_frame_index(video_path)
+        if index.duration_seconds is not None and index.duration_seconds > 0:
+            return float(index.duration_seconds)
+    except Exception:
+        pass
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS)
     total_frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
@@ -145,50 +149,76 @@ def build_prompt(args, duration_s: float) -> str:
     return TRAFFIC_ANALYSIS_PROMPT
 
 
-def analyze(model, processor, video_path: str, prompt: str, n_frames: int, max_new_tokens: int, model_id: str = DEFAULT_MODEL_ID) -> str:
-    """Run the Qwen2-VL model on a video and return the generated text report.
+def analyze(
+    model,
+    processor,
+    video_path: str,
+    prompt: str,
+    n_frames: int,
+    max_new_tokens: int,
+    model_id: str = DEFAULT_MODEL_ID,
+    *,
+    materialized_frames=None,
+    sample_meta: dict | None = None,
+) -> str:
+    """Run the Qwen2-VL model on shared-sampler frames and return a text report.
 
-    Clamps ``n_frames`` to the actual frame count and rounds it down to an
-    even number (required by Qwen's video sampler).  Builds a two-turn
-    message list with the system prompt, the video, and the user prompt; then
-    runs greedy decoding with ``do_sample=False``.
+    When ``materialized_frames`` is provided, those exact RGB frames are passed
+    to Qwen as a frame list. This prevents Qwen's internal ``nframes`` video
+    sampler from choosing different evidence. The adapter may pad the last
+    frame to satisfy Qwen's even-frame factor without changing the shared
+    ``frame_id`` selection set.
 
     Args:
         model: A loaded ``Qwen2VLForConditionalGeneration`` instance.
         processor: The matching ``AutoProcessor`` instance.
-        video_path: Path to the input video file.
-        prompt: The user-turn prompt text (from :func:`build_prompt`).
-        n_frames: Requested number of frames to sample; automatically clamped
-            to the valid range ``[2, frame_count]`` and rounded to even.
+        video_path: Path to the source video (kept for diagnostics/CLI).
+        prompt: The user-turn prompt text.
+        n_frames: Legacy requested count used only when materialized frames
+            are omitted (CLI compatibility path).
         max_new_tokens: Maximum number of tokens the model may generate.
+        materialized_frames: Optional shared-sampler RGB frames.
+        sample_meta: Optional sampler metadata appended to the prompt.
 
     Returns:
         str: The decoded text of the model's response with special tokens
         stripped.
-
-    Raises:
-        ValueError: If the video has fewer than two frames, which is the
-            minimum required by Qwen's video encoder.
-
-    Example:
-        >>> report = analyze(model, processor, "clip.mp4", prompt, 32, 700)
     """
-    # Qwen video sampling requires an even count that fits in the source clip.
-    cap = cv2.VideoCapture(video_path)
-    try:
-        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    finally:
-        cap.release()
-    if frame_count < 2:
-        raise ValueError("The local visual model requires a video with at least two frames.")
-    n_frames = min(max(2, n_frames), frame_count) // 2 * 2
+    if materialized_frames is not None:
+        if len(materialized_frames) < 1:
+            raise ValueError("The local visual model requires at least one selected frame.")
+        frame_images = [item.image.copy() for item in materialized_frames]
+        # Qwen's video path expects a FRAME_FACTOR-aligned count (currently 2).
+        if len(frame_images) % 2 == 1:
+            frame_images.append(frame_images[-1].copy())
+        selection_note = ""
+        if sample_meta:
+            selection_note = (
+                "\nShared sampler frame_ids (not overridden by the local model): "
+                + str(sample_meta.get("frame_ids", []))
+            )
+        video_content = {"type": "video", "video": frame_images}
+        user_text = prompt + selection_note
+    else:
+        # CLI fallback only: retain legacy path for direct module invocation.
+        cap = cv2.VideoCapture(video_path)
+        try:
+            frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        finally:
+            cap.release()
+        if frame_count < 2:
+            raise ValueError("The local visual model requires a video with at least two frames.")
+        n_frames = min(max(2, n_frames), frame_count) // 2 * 2
+        video_content = {"type": "video", "video": video_path, "nframes": n_frames}
+        user_text = prompt
+
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
             "content": [
-                {"type": "video", "video": video_path, "nframes": n_frames},
-                {"type": "text", "text": prompt},
+                video_content,
+                {"type": "text", "text": user_text},
             ],
         },
     ]

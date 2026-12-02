@@ -1,9 +1,10 @@
-"""OpenAI-compatible hosted vision analysis of sampled video frames."""
+"""OpenAI-compatible hosted vision analysis of shared sampled frames."""
 from __future__ import annotations
 
 import base64
 import io
 import math
+from typing import Sequence
 
 
 def analyze_hosted(
@@ -17,17 +18,23 @@ def analyze_hosted(
     max_images: int = 3,
     max_tokens: int = 1400,
     extra_params: dict | None = None,
+    materialized_frames: Sequence | None = None,
+    sample_meta: dict | None = None,
 ) -> str:
-    """Sample frames, group them into timestamped contact sheets, and call a vision chat model."""
+    """Format already-selected frames into contact sheets and call a vision model.
+
+    When ``materialized_frames`` is provided, this function does **not** sample.
+    Sampling must happen in the shared sampler before calling this adapter.
+    """
     import openai
     if max_images < 1 or n_frames < 1 or max_tokens < 1:
         raise ValueError("Frame, image, and token limits must be positive.")
 
     if __package__:
-        from .contact_sheet import make_sheet, sample_frames
+        from .contact_sheet import make_sheet
         from .prompts import SYSTEM_PROMPT
     else:
-        from contact_sheet import make_sheet, sample_frames
+        from contact_sheet import make_sheet
         from prompts import SYSTEM_PROMPT
 
     if not model:
@@ -35,31 +42,66 @@ def analyze_hosted(
     if not api_key:
         raise RuntimeError("Set VLM_API_KEY for the hosted visual model.")
 
-    frames = sample_frames(video_path, n_frames)
-    if not frames:
+    if materialized_frames is None:
+        raise RuntimeError(
+            "hosted.analyze_hosted requires shared-sampler materialized_frames; "
+            "provider-side sampling is disabled."
+        )
+    if not materialized_frames:
         raise RuntimeError("No frames could be extracted from this video.")
+
+    frames = []
+    for item in materialized_frames:
+        ref = item.ref
+        # Keep unavailable timestamps explicit; do not invent seconds.
+        frames.append((ref.timestamp_seconds, item.image.copy(), ref))
+
+    selection_note = ""
+    if sample_meta:
+        selection_note = (
+            "\nShared sampler selection (heuristic candidate windows are not confirmed collisions): "
+            + str(sample_meta.get("frame_ids", []))
+        )
 
     content = [
         {
             "type": "text",
             "text": (
                 prompt
+                + selection_note
                 + "\nImages may be contact sheets: read panels left-to-right, top-to-bottom. "
                 "Each panel is a different time, labelled in seconds; they are not simultaneous objects."
             ),
         }
     ]
+    def _format_ts(ts: float | None) -> str:
+        return "unavailable" if ts is None else f"{ts:.3f} seconds"
+
     group_size = math.ceil(len(frames) / max_images)
     for offset in range(0, len(frames), group_size):
         group = frames[offset : offset + group_size]
         if len(group) == 1:
-            ts, picture = group[0]
+            ts, picture, ref = group[0]
             picture.thumbnail((384, 384))
-            caption = f"Frame at {ts:.3f} seconds"
+            caption = (
+                f"Frame at {_format_ts(ts)} | frame_id={ref.frame_id} | "
+                f"quality={ref.timestamp_quality.value} | reason={ref.reason}"
+            )
         else:
-            # A compact sheet leaves room for the report within providers' input-token limits.
-            picture = make_sheet(group, cols=math.ceil(math.sqrt(len(group))), thumb_w=192, thumb_h=108)
-            caption = "Video frames at " + ", ".join(f"{ts:.3f} seconds" for ts, _ in group)
+            # Contact-sheet labels need a numeric stand-in for layout only when
+            # timestamp is unavailable; the caption text stays explicit.
+            sheet_frames = [
+                (0.0 if ts is None else ts, picture) for ts, picture, _ref in group
+            ]
+            picture = make_sheet(
+                sheet_frames,
+                cols=math.ceil(math.sqrt(len(sheet_frames))),
+                thumb_w=192,
+                thumb_h=108,
+            )
+            caption = "Video frames at " + ", ".join(
+                f"{_format_ts(ts)} ({ref.frame_id})" for ts, _picture, ref in group
+            )
         buffer = io.BytesIO()
         picture.save(buffer, format="JPEG", quality=85)
         encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
