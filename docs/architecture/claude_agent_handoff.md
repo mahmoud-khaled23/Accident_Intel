@@ -39,7 +39,7 @@ This is **not** legal advice. Keep visual observations separate from liability c
 | Phase 0–1B commit | `bfebc87` |
 | M0 audit/templates commit | `b0dab4c` |
 | M0 baseline metadata commit | `7cc0b69` |
-| Checkpoint HEAD | see latest `git log -1` after handoff commit / push |
+| Checkpoint HEAD | `7aa7fa9` (this handoff commit) |
 | Upstream | `origin/main` |
 
 **Before any work:**
