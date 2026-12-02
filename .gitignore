@@ -24,6 +24,12 @@ out/accident_intel.db
 # Downloaded accident-tracking checkpoints
 yolo*.pt
 weights/
+
+# Private/local video copies used in evaluation experiments
+evaluation/video/experiments/**/*.mp4
+evaluation/video/experiments/**/*.mov
+evaluation/video/experiments/**/*.webm
+evaluation/video/datasets/raw/
 .pytest_cache/
 .ruff_cache/
 dist/
