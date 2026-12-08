@@ -35,3 +35,7 @@ evaluation/video/datasets/raw/
 dist/
 build/
 *.egg-info/
+
+# Local notebook experiment outputs
+notebooks/tracking/_local_outputs/
+notebooks/tracking/_fixtures/
